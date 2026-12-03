@@ -257,7 +257,9 @@
 		defaults["patient"] = patient_search?.value || {};
 		defaults["date"] = dateValue?.value || new Date().toISOString().split('T')[0];
 		defaults["practitioner"] = practitioner?.value || {};
-		defaults["appointment_type"] = visitType?.value || default_appointment_type.value;
+		defaults["appointment_type"] = visitType?.value?.value
+			? visitType.value
+			: default_appointment_type.value;
 
 		make_appointment_dialog.value = true;
 	};

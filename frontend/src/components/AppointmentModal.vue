@@ -306,23 +306,19 @@
 		}
 	};
 
+	const getSelectedValue = (field) =>
+		(typeof field === "object" ? field?.value : field) || null;
+
 	const check_and_make_appointment = async () => {
-		if (!book_patient.value) {
-			errors.value.patient = "This field is required";
-		} else {
-			errors.value.patient = "";
-		}
-		if (!practitioner.value) {
-			errors.value.practitioner = "This field is required";
-		} else {
-			errors.value.practitioner = "";
-		}
-		if (!appointment_type.value) {
-			errors.value.appointment_type = "This field is required";
-		} else {
-			errors.value.appointment_type = "";
-		}
-		if (!book_patient.value || !practitioner.value || !appointment_type.value) {
+		const selected_patient = getSelectedValue(book_patient.value);
+		const selected_practitioner = getSelectedValue(practitioner.value);
+		const selected_appointment_type = getSelectedValue(appointment_type.value);
+
+		errors.value.patient = selected_patient ? "" : "This field is required";
+		errors.value.practitioner = selected_practitioner ? "" : "This field is required";
+		errors.value.appointment_type = selected_appointment_type ? "" : "This field is required";
+
+		if (!selected_patient || !selected_practitioner || !selected_appointment_type) {
 			return
 		} else {
 			booking_loader.value = true;
@@ -336,9 +332,9 @@
 		makeParams() {
 			return {
 				from_kiosk: false,
-				appointment_type: appointment_type?.value || null,
-				practitioner: practitioner?.value?.value || null,
-				patient: book_patient?.value?.value || null,
+				appointment_type: getSelectedValue(appointment_type.value),
+				practitioner: getSelectedValue(practitioner.value),
+				patient: getSelectedValue(book_patient.value),
 				date: date.value,
 				slot: selectedSlot.value,
 			};
