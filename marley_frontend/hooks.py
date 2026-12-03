@@ -16,7 +16,7 @@ add_to_apps_screen = [
 		"name": "marley_frontend",
 		"logo": "/assets/healthcare/images/healthcare.svg",
 		"title": "Marley Frontend",
-		"route": "/app/marley_frontend",
+		"route": "/healthcare",
 		"has_permission": "erpnext.check_app_permission",
 	}
 ]
@@ -68,7 +68,10 @@ doctype_js = {
 # 	"Role": "home_page"
 # }
 
-fixtures = [{"dt": "Custom Field", "filters": [["module", "=", "Marley Frontend"]]}]
+fixtures = [
+	{"dt": "Custom Field", "filters": [["module", "=", "Marley Frontend"]]},
+	{"dt": "Print Format", "filters": [["module", "=", "Marley Frontend"]]},
+]
 
 # Generators
 # ----------

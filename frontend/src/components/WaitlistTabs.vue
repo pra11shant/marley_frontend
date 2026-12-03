@@ -186,9 +186,10 @@
 												</Button>
 												<Button
 													:ref_for="true" theme="ghost" size="md" label="Goto Encounter"
-													:disabled="row.has_encounter"
-													@click="navigateToDoctype(row.encounter)">
-													<Tooltip :text="'Go to Encounter'" placement="top">
+													:disabled="!row.encounter && ['Cancelled', 'No Show'].includes(row.status)"
+													:loading="encounterLoadingId === row.name"
+													@click="navigateToDoctype(row)">
+													<Tooltip :text="row.encounter ? 'Go to Encounter' : 'Create & Go to Encounter'" placement="top">
 														<slot name="icon">
 															<FeatherIcon :name="'plus-square'"
 																class="size-5 text-ink-gray-7" />
@@ -313,7 +314,7 @@
 			],
 		}"
 		v-model="alert_dialog"
-		@click="alert_dialog.value = false"
+		@click="alert_dialog = false"
 	/>
 
 	<!-- status Dialog -->
@@ -917,6 +918,7 @@
 	let alert_dialog = ref(false);
 	let vitals_submitted = ref(false);
 	let isLoading = ref(false);
+	const encounterLoadingId = ref(null);
 	let is_bank = ref(false);
 	let use_advance_amount = ref(false);
 	let show_advance = ref(false);
@@ -1681,14 +1683,48 @@
 		get_prescriptions(encounter.value);
 	});
 
-	function navigateToDoctype(encounter) {
-		window.location.href = "/app/patient-encounter/" + encounter;
+	function navigateToDoctype(row) {
+		if (!row) return;
+		if (row.encounter) {
+			window.location.href = "/app/patient-encounter/" + row.encounter;
+			return;
+		}
+		if (encounterLoadingId.value === row.name) return;
+		encounterLoadingId.value = row.name;
+
+		let create_encounter = createResource({
+			url: "/api/method/marley_frontend.waitlist.make_encounter",
+			method: "POST",
+			makeParams() {
+				return {
+					appointment: row.name,
+				};
+			},
+			onSuccess(response) {
+				const encounterName = response?.encounter?.name || response?.encounter;
+				if (encounterName) {
+					window.location.href = "/app/patient-encounter/" + encounterName;
+				} else {
+					encounterLoadingId.value = null;
+					dialog_title = "Failed to open encounter";
+					dialog_message = response?.message || "Could not create or find Patient Encounter.";
+					alert_dialog.value = true;
+				}
+			},
+			onError(error) {
+				encounterLoadingId.value = null;
+				dialog_title = "Failed to open encounter";
+				dialog_message = error.messages?.[0] || error;
+				alert_dialog.value = true;
+			},
+		});
+		create_encounter.submit();
 	}
 
 	function print_boarding_pass(row) {
 		let get_boarding_pass_print_format = createResource({
 			url: "/api/method/marley_frontend.waitlist.get_boarding_pass_print_format",
-			method: "POST",
+			method: "GET",
 			onSuccess(response) {
 				if (response) {
 					const doc_names = JSON.stringify([row.name,]);
@@ -1712,27 +1748,28 @@
 							"&format=" +
 							encodeURIComponent(print_format) +
 							"&no_letterhead=0" +
-							"&letterhead=No Letterhead" +
+							"&letterhead=" +
+							encodeURIComponent("No Letterhead") +
 							"&options=" +
 							encodeURIComponent(pdf_options)
 					);
 
 					if (!w) {
-						error_dialog.value = true;
 						dialog_title = "Please enable pop-ups";
 						dialog_message = "Please enable pop-ups of your browser to print boarding pass";
+						alert_dialog.value = true;
 						return;
 					}
 				} else {
-					error_dialog.value = true;
 					dialog_title = "Configure Boarding Pass Print Format";
-					dialog_message = "Please configure default boarding pass print format in Healthcare Settings";
+					dialog_message = "Please configure default boarding pass print format in Marley Frontend Settings";
+					alert_dialog.value = true;
 				}
 			},
 			onError(error) {
 				dialog_message = error.messages?.[0] || error;
 				dialog_title = "Boarding Pass Printing Failed";
-				error_dialog.value = true;
+				alert_dialog.value = true;
 			},
 		});
 		get_boarding_pass_print_format.fetch();
@@ -1891,7 +1928,7 @@
 			onError(error) {
 				dialog_message = error.messages?.[0] || error;
 				dialog_title = "Type fetching failed";
-				error_dialog.value = true;
+				alert_dialog.value = true;
 			}
 		});
 		fetch_mode_type.fetch();

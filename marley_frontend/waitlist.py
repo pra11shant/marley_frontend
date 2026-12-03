@@ -925,7 +925,6 @@ def submit_vitalsigns():
 		vital_doc.bp_diastolic = frappe.form_dict.get("bp_diastolic")
 		vital_doc.bp_systolic = frappe.form_dict.get("bp_systolic")
 
-
 		vital_doc.insert(ignore_permissions=True)
 
 	vital_doc.submit()
@@ -1102,7 +1101,7 @@ def make_payment_entry(
 	pe_doc.reference_no = reference_no
 	pe_doc.reference_date = reference_date
 	pe_doc.custom_reference_appointment = reference_appointment if not is_advance else None
-	pe_doc.register_paid = is_registration_payment
+	pe_doc.custom_register_paid = is_registration_payment
 	pe_doc.mode_of_payment = mode_of_payment
 	pe_doc.paid_to = frappe.db.get_value(
 		"Mode of Payment Account",
@@ -1198,7 +1197,8 @@ def get_payments(appointment):
 			not appointment_doc.custom_registration_fee_paid
 			and not appointment_doc.custom_registration_fee_invoiced
 		) or frappe.db.exists(
-			"Payment Entry", {"docstatus": 1, "custom_reference_appointment": appointment, "register_paid": 1}
+			"Payment Entry",
+			{"docstatus": 1, "custom_reference_appointment": appointment, "custom_register_paid": 1},
 		):
 			registration_fee = fee or 0
 		else:
@@ -1213,7 +1213,7 @@ def get_payments(appointment):
 		frappe.qb.from_(PE)
 		.select(Sum(PE.paid_amount).as_("amount"), PE.posting_date)
 		.where(PE.docstatus != 2)
-		.where(PE.register_paid == 1)
+		.where(PE.custom_register_paid == 1)
 		.where(PE.party == customer)
 		.where(PE.custom_reference_appointment == appointment)
 	).run(as_dict=True)
@@ -1259,7 +1259,7 @@ def get_payments(appointment):
 		frappe.qb.from_(PE)
 		.select(Sum(PE.paid_amount).as_("total_amount"), PE.posting_date)
 		.where(PE.docstatus == 1)
-		.where(PE.register_paid == 0)
+		.where(PE.custom_register_paid == 0)
 		.where(PE.custom_reference_appointment == appointment)
 	).run(as_dict=True)
 
@@ -1701,24 +1701,51 @@ def set_status(id, status):
 @frappe.whitelist(allow_guest=True)
 def make_encounter(appointment):
 	if not appointment:
-		return
-	exist = frappe.db.exists("Patient Encounter", {"appointment": appointment})
-	enc_name = None
+		return {"success": False, "message": "Appointment is required"}
+	exist = frappe.db.exists(
+		"Patient Encounter",
+		{"appointment": appointment, "docstatus": ["!=", 2]},
+	)
 	if not exist:
-		appointment = frappe.get_doc("Patient Appointment", appointment)
+		appointment_doc = frappe.get_doc("Patient Appointment", appointment)
+		if appointment_doc.status == "Cancelled":
+			frappe.throw("Cannot create encounter for a Cancelled appointment")
 		encounter = frappe.new_doc("Patient Encounter")
-		encounter.appointment = appointment.name
-		encounter.patient = appointment.patient
-		encounter.practitioner = appointment.practitioner
-		encounter.appointment_type = appointment.appointment_type
+		encounter.appointment = appointment_doc.name
+		encounter.patient = appointment_doc.patient
+		encounter.practitioner = appointment_doc.practitioner
+		encounter.medical_department = appointment_doc.get("department")
+		encounter.patient_sex = appointment_doc.get("patient_sex")
+		encounter.invoiced = appointment_doc.get("invoiced")
+		encounter.company = appointment_doc.get("company")
+		encounter.appointment_type = appointment_doc.appointment_type
+		encounter.insurance_policy = appointment_doc.get("insurance_policy")
+		encounter.insurance_coverage = appointment_doc.get("insurance_coverage")
 		encounter.encounter_date = getdate()
+		if not encounter.encounter_time:
+			encounter.encounter_time = now_datetime().strftime("%H:%M:%S")
 		encounter.insert(ignore_permissions=True)
 		frappe.db.commit()
-		enc_name = frappe.get_doc("Patient Encounter", encounter.name)
-		return {"success": True, "encounter": enc_name}
+		frappe.publish_realtime("reload_waitlist")
+		enc_doc = frappe.get_doc("Patient Encounter", encounter.name)
+		return {"success": True, "encounter": enc_doc}
 	else:
-		enc_name = frappe.get_doc("Patient Encounter", exist)
-		return {"success": True, "encounter": enc_name}
+		enc_doc = frappe.get_doc("Patient Encounter", exist)
+		return {"success": True, "encounter": enc_doc}
+
+
+def _extract_link_value(value):
+	"""Return the scalar document name from a string, JSON object string, or {label, value} dict."""
+	if isinstance(value, str) and value.strip().startswith("{"):
+		try:
+			value = frappe.parse_json(value)
+		except Exception:
+			pass
+	if isinstance(value, dict):
+		value = value.get("value") or value.get("label")
+	if value in undefined_conditions or value == "{}":
+		return None
+	return value
 
 
 # new patient appointment
@@ -1728,15 +1755,15 @@ def patient_appointment(from_kiosk=True):
 	default_appointment_type = frappe.db.get_single_value(
 		"Marley Frontend Settings", "default_appointment_type"
 	)
-	if from_kiosk:
+	if frappe.utils.sbool(from_kiosk):
 		new_appointment.appointment_type = default_appointment_type
 	else:
-		new_appointment.appointment_type = (
-			frappe.form_dict.get("appointment_type") or default_appointment_type
+		appointment_type = _extract_link_value(frappe.form_dict.get("appointment_type"))
+		new_appointment.appointment_type = appointment_type or default_appointment_type
+	if new_appointment.appointment_type:
+		new_appointment.appointment_for = frappe.db.get_value(
+			"Appointment Type", new_appointment.appointment_type, "allow_booking_for"
 		)
-	new_appointment.appointment_for = frappe.db.get_value(
-		"Appointment Type", new_appointment.appointment_type, "allow_booking_for"
-	)
 	company = frappe.defaults.get_user_default("company")
 	if not company:
 		company = frappe.db.get_single_value("Global Defaults", "default_company")
@@ -1830,11 +1857,13 @@ def new_error_log(error_title, error_message):
 		return {"message": "Error Log created"}
 
 
-@frappe.whitelist()
+@frappe.whitelist(allow_guest=True)
 def get_boarding_pass_print_format():
 	print_format = frappe.db.get_single_value("Marley Frontend Settings", "default_boarding_pass_print")
+	if not print_format:
+		print_format = frappe.get_meta("Patient Appointment").default_print_format or "Standard"
 
-	return print_format if print_format else False
+	return print_format
 
 
 # consultation payment print format
@@ -1873,7 +1902,7 @@ def check_is_billable(appointment):
 	fee_validity = check_fee_validity(appointment)
 
 	if fee_validity:
-		if fee_validity.patient_appointment == appointment.name and not appointment.invoiced:
+		if fee_validity.custom_patient_appointment == appointment.name and not appointment.invoiced:
 			is_billable = True
 		else:
 			validity = get_fee_validity(appointment.name, appointment.appointment_date, ignore_status=True)

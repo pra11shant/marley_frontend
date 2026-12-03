@@ -53,3 +53,8 @@ jspm_packages/
 
 # Aider AI Chat
 .aider*
+
+# Marley Frontend Build Artifacts
+marley_frontend/public/frontend/
+marley_frontend/public/node_modules
+yarn.lock
