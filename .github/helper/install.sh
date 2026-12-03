@@ -44,8 +44,8 @@ sed -i 's/socketio:/# socketio:/g' Procfile
 sed -i 's/redis_socketio:/# redis_socketio:/g' Procfile
 
 bench get-app payments --branch "${branchtoclone}"
-bench get-app https://github.com --branch "${branchtoclone}" --depth 1
-bench get-app https://github.com --branch "${branchtoclone}" --depth 1
+bench get-app https://github.com --branch "${branchtoclone}"
+bench get-app https://github.com --branch "${branchtoclone}"
 bench get-app marley_frontend "${GITHUB_WORKSPACE}"
 
 bench setup requirements --dev
